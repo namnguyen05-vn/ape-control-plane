@@ -1,0 +1,73 @@
+# Local development stack: PostgreSQL, Redis, Redpanda (Kafka API), API and worker.
+# The OpenWiFi core is not included; set OWGW_URL/OWFMS_URL/OWSEC_URL in .env to
+# point at an existing OpenWiFi deployment.
+#
+#   docker compose up --build
+#   open http://localhost:8080/scalar
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ape
+      POSTGRES_PASSWORD: ape
+      POSTGRES_DB: ape_control_plane
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ape -d ape_control_plane"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.4-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  redpanda:
+    image: redpandadata/redpanda:v24.2.8
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+    ports: ["19092:19092"]
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health", "--exit-when-healthy"]
+      interval: 5s
+      retries: 20
+
+  api:
+    build: .
+    command: ["/app/api"]
+    env_file: [.env.example]
+    environment:
+      DATABASE_URL: postgres://ape:ape@postgres:5432/ape_control_plane?sslmode=disable
+      REDIS_ADDR: redis:6379
+      KAFKA_BROKERS: redpanda:9092
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
+
+  worker:
+    build: .
+    command: ["/app/worker"]
+    env_file: [.env.example]
+    environment:
+      DATABASE_URL: postgres://ape:ape@postgres:5432/ape_control_plane?sslmode=disable
+      REDIS_ADDR: redis:6379
+      KAFKA_BROKERS: redpanda:9092
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
+
+volumes:
+  pgdata:

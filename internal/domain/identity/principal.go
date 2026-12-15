@@ -1,0 +1,67 @@
+package identity
+
+import "time"
+
+// Session is the identity carried by a verified access token.
+type Session struct {
+	TokenID    string
+	UserID     string
+	Username   string
+	TenantID   string
+	Roles      []string
+	ActiveRole string
+	ExpiresAt  time.Time
+}
+
+// Principal is the authenticated actor passed to every use case.
+type Principal struct {
+	UserID      string
+	Username    string
+	TenantID    string
+	ActiveRole  string
+	Roles       []string
+	Permissions []Permission
+	CrossTenant bool
+}
+
+// Has reports whether the principal holds perm (exact match or wildcard).
+func (p Principal) Has(perm Permission) bool {
+	for _, granted := range p.Permissions {
+		if granted == PermAll || granted == perm {
+			return true
+		}
+	}
+	return false
+}
+
+// Require returns ErrPermissionDenied unless the principal holds perm.
+func (p Principal) Require(perm Permission) error {
+	if !p.Has(perm) {
+		return ErrPermissionDenied
+	}
+	return nil
+}
+
+// CanAccessTenant reports whether the principal may act on the exact tenantID.
+func (p Principal) CanAccessTenant(tenantID string) bool {
+	return p.CrossTenant || (tenantID != "" && p.TenantID == tenantID)
+}
+
+// RequireTenant returns ErrTenantAccessDenied unless the principal may act on tenantID.
+func (p Principal) RequireTenant(tenantID string) error {
+	if !p.CanAccessTenant(tenantID) {
+		return ErrTenantAccessDenied
+	}
+	return nil
+}
+
+// ResolveTenant defaults an empty tenant to the principal's own and checks access.
+func (p Principal) ResolveTenant(requested string) (string, error) {
+	if requested == "" {
+		requested = p.TenantID
+	}
+	if err := p.RequireTenant(requested); err != nil {
+		return "", err
+	}
+	return requested, nil
+}

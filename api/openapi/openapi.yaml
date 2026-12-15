@@ -1,0 +1,73 @@
+openapi: 3.1.0
+info:
+  title: APE Control Plane API
+  version: 1.0.0
+  description: |
+    Northbound API of the APE control plane, built on top of the TIP OpenWiFi core.
+
+    Conventions:
+    - Authenticate with `Authorization: Bearer <accessToken>` from `POST /api/v1/auth/login`.
+    - Credentials, roles and serial numbers are compared exactly (case-sensitive, no trimming).
+    - Every error uses the `Error` envelope. `requestId` matches the `X-Request-Id` response header.
+    - List endpoints accept `limit` (default 50, max 200) and `offset`, and return `{ items, page }`.
+    - Request bodies reject unknown fields.
+servers:
+  - url: /
+tags:
+  - name: System
+security:
+  - bearerAuth: []
+
+paths:
+  /healthz:
+    get:
+      tags: [System]
+      summary: Liveness probe
+      security: []
+      responses:
+        "200": { description: Process is running }
+  /readyz:
+    get:
+      tags: [System]
+      summary: Readiness probe (database and cache reachable)
+      security: []
+      responses:
+        "200": { description: Ready }
+        "503": { description: A dependency is unavailable }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+
+  parameters:
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 0, maximum: 200, default: 50 } }
+    Offset: { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [INVALID_ARGUMENT, NOT_FOUND, CONFLICT, UNAUTHENTICATED, PERMISSION_DENIED, UNAVAILABLE, INTERNAL]
+            message: { type: string }
+            field: { type: string, description: Request field the error refers to }
+            requestId: { type: string }
+    PageMeta:
+      type: object
+      properties:
+        limit: { type: integer }
+        offset: { type: integer }
+        total: { type: integer }
