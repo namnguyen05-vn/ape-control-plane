@@ -11,7 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const pgUniqueViolation = "23505"
+const (
+	pgForeignKeyViolation = "23503"
+	pgUniqueViolation     = "23505"
+)
 
 type txContextKey struct{}
 
@@ -45,8 +48,16 @@ func querierFromContext(ctx context.Context, fallback querier) querier {
 }
 
 func isUniqueViolation(err error, constraintName string) bool {
+	return isPGError(err, pgUniqueViolation, constraintName)
+}
+
+func isForeignKeyViolation(err error, constraintName string) bool {
+	return isPGError(err, pgForeignKeyViolation, constraintName)
+}
+
+func isPGError(err error, code, constraintName string) bool {
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != pgUniqueViolation {
+	if !errors.As(err, &pgErr) || pgErr.Code != code {
 		return false
 	}
 	return constraintName == "" || pgErr.ConstraintName == constraintName

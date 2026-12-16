@@ -120,6 +120,9 @@ func (p *UserProvisioner) GetPendingOwnerInvitation(ctx context.Context, scopeTy
 		nullableUUID(tenantID),
 	).Scan(&inv.ID, &inv.UserID, &scopeStr, &pid, &tid, &inv.Email, &statusStr, &inv.Attempts, &inv.LastError, &inv.ExpiresAt)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return port.OwnerInvitation{}, identity.ErrInvitationNotFound
+		}
 		return port.OwnerInvitation{}, err
 	}
 	inv.ScopeType = identity.ScopeType(scopeStr)
@@ -151,6 +154,9 @@ func (p *UserProvisioner) RegenerateInvitationToken(ctx context.Context, invitat
 		invitationID, tokenHash, string(identity.InvitationPending), expiresAt, ts,
 	).Scan(&userID)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return port.OwnerProvisionResult{}, identity.ErrInvitationNotFound
+		}
 		return port.OwnerProvisionResult{}, fmt.Errorf("regenerate invitation token: %w", err)
 	}
 	return port.OwnerProvisionResult{

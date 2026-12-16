@@ -9,5 +9,6 @@ var (
 	ErrProviderAccessDenied = apperror.New(apperror.CodePermissionDenied, "provider access denied")
 	ErrTenantAccessDenied   = apperror.New(apperror.CodePermissionDenied, "tenant access denied")
 	ErrEmailAlreadyExists   = apperror.New(apperror.CodeConflict, "email already exists")
+	ErrInvitationNotFound   = apperror.New(apperror.CodeNotFound, "pending owner invitation not found")
 	ErrInvalidPassword      = apperror.Invalid("password", "invalid password")
 )

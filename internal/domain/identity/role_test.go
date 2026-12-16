@@ -70,12 +70,25 @@ func TestPrincipalTenantAccess(t *testing.T) {
 
 func TestPrincipalProviderAccess(t *testing.T) {
 	p := Principal{ProviderID: "p1"}
+	if p.IsTenantScoped() {
+		t.Fatal("provider-scoped principal must not report IsTenantScoped")
+	}
 	got, err := p.ResolveProvider("")
 	if err != nil || got != "p1" {
 		t.Fatalf("empty provider must default to own provider, got %q err %v", got, err)
 	}
 	if _, err := p.ResolveProvider("p2"); err != ErrProviderAccessDenied {
 		t.Fatalf("other provider must be denied, got %v", err)
+	}
+	tenantScoped := Principal{ProviderID: "p1", TenantID: "t1"}
+	if !tenantScoped.IsTenantScoped() {
+		t.Fatal("tenant-scoped principal must report IsTenantScoped")
+	}
+	if tenantScoped.CanAccessProvider("p1") {
+		t.Fatal("tenant-scoped principal must not access provider-level operations")
+	}
+	if err := tenantScoped.RequireProvider("p1"); err != ErrProviderAccessDenied {
+		t.Fatalf("tenant-scoped RequireProvider got %v, want ErrProviderAccessDenied", err)
 	}
 	if !(Principal{CrossTenant: true}).CanAccessProvider("any") {
 		t.Fatal("cross-tenant principal must access any provider")

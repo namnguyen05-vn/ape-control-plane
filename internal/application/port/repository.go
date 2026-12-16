@@ -28,6 +28,7 @@ type TenantRepository interface {
 	ListByProvider(ctx context.Context, providerID string, filter tenant.ListFilter, page PageRequest) (Page[tenant.Tenant], error)
 	GetByID(ctx context.Context, providerID, tenantID string) (tenant.Tenant, error)
 	Create(ctx context.Context, t tenant.Tenant) error
+	SetOwnerUserID(ctx context.Context, providerID, tenantID, ownerUserID string) error
 	Update(ctx context.Context, t tenant.Tenant) error
 	UpdateStatus(ctx context.Context, t tenant.Tenant) error
 	SoftDelete(ctx context.Context, providerID, tenantID, deletedBy string, deletedAt time.Time) error
