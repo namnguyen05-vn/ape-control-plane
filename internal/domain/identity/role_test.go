@@ -67,3 +67,40 @@ func TestPrincipalTenantAccess(t *testing.T) {
 		t.Fatal("cross-tenant principal must access any tenant")
 	}
 }
+
+func TestPrincipalProviderAccess(t *testing.T) {
+	p := Principal{ProviderID: "p1"}
+	got, err := p.ResolveProvider("")
+	if err != nil || got != "p1" {
+		t.Fatalf("empty provider must default to own provider, got %q err %v", got, err)
+	}
+	if _, err := p.ResolveProvider("p2"); err != ErrProviderAccessDenied {
+		t.Fatalf("other provider must be denied, got %v", err)
+	}
+	if !(Principal{CrossTenant: true}).CanAccessProvider("any") {
+		t.Fatal("cross-tenant principal must access any provider")
+	}
+}
+
+func TestProviderRolePermissions(t *testing.T) {
+	p := DefaultRolePolicy()
+	admin := p.PrincipalFor(Session{UserID: "u1", ProviderID: "p1", Roles: []string{RoleProviderAdmin}})
+	for _, perm := range []Permission{PermTenantsRead, PermTenantsWrite, PermTenantsLock, PermTenantsDelete, PermPlansRead} {
+		if !admin.Has(perm) {
+			t.Errorf("provider_admin must have %s", perm)
+		}
+	}
+	if admin.Has(PermProvidersWrite) || admin.CrossTenant {
+		t.Errorf("provider_admin must not have system provider write or cross-tenant access")
+	}
+
+	helpdesk := p.PrincipalFor(Session{UserID: "u2", ProviderID: "p1", Roles: []string{RoleProviderHelpdesk}})
+	if !helpdesk.Has(PermTenantsRead) || helpdesk.Has(PermTenantsWrite) || helpdesk.Has(PermTenantsLock) || helpdesk.Has(PermTenantsDelete) {
+		t.Errorf("provider_helpdesk must have read-only tenant permissions: %+v", helpdesk.Permissions)
+	}
+
+	noc := p.PrincipalFor(Session{UserID: "u3", Roles: []string{RoleNOCOperator}})
+	if !noc.Has(PermProvidersRead) || noc.Has(PermProvidersWrite) || noc.Has(PermProvidersLock) || noc.Has(PermProvidersDelete) {
+		t.Errorf("noc_operator must have read-only provider permissions: %+v", noc.Permissions)
+	}
+}

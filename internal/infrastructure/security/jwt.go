@@ -11,6 +11,7 @@ import (
 
 type claims struct {
 	Username   string   `json:"usr"`
+	ProviderID string   `json:"pid,omitempty"`
 	TenantID   string   `json:"tid"`
 	Roles      []string `json:"roles"`
 	ActiveRole string   `json:"role,omitempty"`
@@ -35,6 +36,7 @@ func (s *JWTService) Issue(session identity.Session) (string, error) {
 	now := time.Now()
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims{
 		Username:   session.Username,
+		ProviderID: session.ProviderID,
 		TenantID:   session.TenantID,
 		Roles:      session.Roles,
 		ActiveRole: session.ActiveRole,
@@ -62,6 +64,7 @@ func (s *JWTService) Verify(raw string) (identity.Principal, error) {
 	return s.policy.PrincipalFor(identity.Session{
 		UserID:     c.Subject,
 		Username:   c.Username,
+		ProviderID: c.ProviderID,
 		TenantID:   c.TenantID,
 		Roles:      c.Roles,
 		ActiveRole: c.ActiveRole,

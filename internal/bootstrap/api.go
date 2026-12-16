@@ -10,7 +10,9 @@ import (
 
 	"ape-control-plane/internal/infrastructure/config"
 	httpdelivery "ape-control-plane/internal/interfaces/http"
+	providerhandler "ape-control-plane/internal/interfaces/http/handler/provider"
 	"ape-control-plane/internal/interfaces/http/handler/system"
+	tenanthandler "ape-control-plane/internal/interfaces/http/handler/tenant"
 	userhandler "ape-control-plane/internal/interfaces/http/handler/user"
 )
 
@@ -28,7 +30,9 @@ func NewAPIHandler(c *Container) http.Handler {
 				system.Check{Name: "database", Probe: c.PingDatabase},
 				system.Check{Name: "cache", Probe: c.PingCache},
 			),
-			User: userhandler.New(s.User),
+			User:     userhandler.New(s.User),
+			Provider: providerhandler.New(s.Provider),
+			Tenant:   tenanthandler.New(s.Tenant),
 		},
 	)
 }

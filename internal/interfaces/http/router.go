@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"net/http"
 
+	"ape-control-plane/internal/interfaces/http/handler/provider"
 	"ape-control-plane/internal/interfaces/http/handler/system"
+	"ape-control-plane/internal/interfaces/http/handler/tenant"
 	"ape-control-plane/internal/interfaces/http/handler/user"
 	"ape-control-plane/internal/interfaces/http/middleware"
 
@@ -16,8 +18,10 @@ import (
 
 // Handlers groups every feature handler mounted by the router.
 type Handlers struct {
-	System *system.Handler
-	User   *user.Handler
+	System   *system.Handler
+	User     *user.Handler
+	Provider *provider.Handler
+	Tenant   *tenant.Handler
 }
 
 // RouterConfig configures cross-cutting HTTP behaviour.
@@ -44,6 +48,12 @@ func NewRouter(cfg RouterConfig, h Handlers) http.Handler {
 	r.Route("/api/v1", func(api chi.Router) {
 		api.Use(middleware.RequireAuth(cfg.Tokens))
 		h.User.Register(api)
+		if h.Provider != nil {
+			h.Provider.Register(api)
+		}
+		if h.Tenant != nil {
+			h.Tenant.Register(api)
+		}
 	})
 	return r
 }
