@@ -7,7 +7,8 @@ info:
 
     Conventions:
     - Authenticate with `Authorization: Bearer <accessToken>` from `POST /api/v1/auth/login`.
-    - Credentials, roles and serial numbers are compared exactly (case-sensitive, no trimming).
+    - Credentials, roles, confirmation names and passwords are compared exactly (case-sensitive, no trimming).
+    - Organization codes (`provider.code`, `tenant.code`) are normalized to uppercase (`^[A-Z0-9]+$`).
     - Every error uses the `Error` envelope. `requestId` matches the `X-Request-Id` response header.
     - List endpoints accept `limit` (default 50, max 200) and `offset`, and return `{ items, page }`.
     - Request bodies reject unknown fields.
@@ -15,6 +16,9 @@ servers:
   - url: /
 tags:
   - name: System
+  - name: Providers
+  - name: Tenants
+  - name: Permission Plans
 security:
   - bearerAuth: []
 
@@ -35,6 +39,360 @@ paths:
         "200": { description: Ready }
         "503": { description: A dependency is unavailable }
 
+  /api/v1/providers:
+    get:
+      tags: [Providers]
+      summary: List providers
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, locked] }
+        - name: licenseState
+          in: query
+          schema: { type: string, enum: [none, valid, expiring, grace, expired] }
+        - name: createdFrom
+          in: query
+          schema: { type: string }
+        - name: createdTo
+          in: query
+          schema: { type: string }
+        - name: sortBy
+          in: query
+          schema: { type: string, enum: [name, status, createdAt] }
+        - name: sortOrder
+          in: query
+          schema: { type: string, enum: [asc, desc] }
+      responses:
+        "200":
+          description: Paginated list of providers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Provider" }
+                  page: { $ref: "#/components/schemas/PageMeta" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Providers]
+      summary: Create provider and first owner account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateProviderRequest" }
+      responses:
+        "201":
+          description: Created provider
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/providers/{providerId}:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    get:
+      tags: [Providers]
+      summary: Get provider details
+      responses:
+        "200":
+          description: Provider details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [Providers]
+      summary: Update provider
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateProviderRequest" }
+      responses:
+        "200":
+          description: Updated provider
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Providers]
+      summary: Soft-delete provider (requires actor password and no linked tenants or APs)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeleteConfirmRequest" }
+      responses:
+        "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/providers/{providerId}/lock:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    post:
+      tags: [Providers]
+      summary: Lock provider (Operator Internal cannot be locked)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LockConfirmRequest" }
+      responses:
+        "200":
+          description: Locked provider
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/providers/{providerId}/unlock:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    post:
+      tags: [Providers]
+      summary: Unlock provider
+      responses:
+        "200":
+          description: Unlocked provider
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/providers/{providerId}/resend-invitation:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    post:
+      tags: [Providers]
+      summary: Resend owner invitation email
+      responses:
+        "204": { description: Invitation queued for delivery }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /api/v1/permission-plans:
+    get:
+      tags: [Permission Plans]
+      summary: List built-in tenant permission plans
+      responses:
+        "200":
+          description: List of permission plans
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/PermissionPlan" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /api/v1/providers/{providerId}/tenants:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    get:
+      tags: [Tenants]
+      summary: List tenants in a provider
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, locked] }
+        - name: planCode
+          in: query
+          schema: { type: string, enum: [fully_managed, co_managed, self_service] }
+        - name: createdFrom
+          in: query
+          schema: { type: string }
+        - name: createdTo
+          in: query
+          schema: { type: string }
+        - name: sortBy
+          in: query
+          schema: { type: string, enum: [name, status, planCode, createdAt] }
+        - name: sortOrder
+          in: query
+          schema: { type: string, enum: [asc, desc] }
+      responses:
+        "200":
+          description: Paginated list of tenants
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Tenant" }
+                  page: { $ref: "#/components/schemas/PageMeta" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Tenants]
+      summary: Create tenant under provider with permission plan and first owner account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTenantRequest" }
+      responses:
+        "201":
+          description: Created tenant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tenant" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/providers/{providerId}/tenants/{tenantId}:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+      - $ref: "#/components/parameters/TenantId"
+    get:
+      tags: [Tenants]
+      summary: Get tenant details
+      responses:
+        "200":
+          description: Tenant details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tenant" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [Tenants]
+      summary: Update tenant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTenantRequest" }
+      responses:
+        "200":
+          description: Updated tenant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tenant" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Tenants]
+      summary: Soft-delete tenant (requires actor password and no linked sites or APs)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeleteConfirmRequest" }
+      responses:
+        "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/providers/{providerId}/tenants/{tenantId}/lock:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+      - $ref: "#/components/parameters/TenantId"
+    post:
+      tags: [Tenants]
+      summary: Lock tenant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LockConfirmRequest" }
+      responses:
+        "200":
+          description: Locked tenant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tenant" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/providers/{providerId}/tenants/{tenantId}/unlock:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+      - $ref: "#/components/parameters/TenantId"
+    post:
+      tags: [Tenants]
+      summary: Unlock tenant
+      responses:
+        "200":
+          description: Unlocked tenant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tenant" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /api/v1/providers/{providerId}/tenants/{tenantId}/resend-invitation:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+      - $ref: "#/components/parameters/TenantId"
+    post:
+      tags: [Tenants]
+      summary: Resend tenant owner invitation email
+      responses:
+        "204": { description: Invitation queued for delivery }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -42,6 +400,8 @@ components:
   parameters:
     Limit: { name: limit, in: query, schema: { type: integer, minimum: 0, maximum: 200, default: 50 } }
     Offset: { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+    ProviderId: { name: providerId, in: path, required: true, schema: { type: string, format: uuid } }
+    TenantId: { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
 
   responses:
     Error:
@@ -71,3 +431,148 @@ components:
         limit: { type: integer }
         offset: { type: integer }
         total: { type: integer }
+    Contact:
+      type: object
+      required: [name, email, phone]
+      properties:
+        name: { type: string }
+        email: { type: string }
+        phone: { type: string }
+    LicenseSummary:
+      type: object
+      required: [state, used, capacity, graceDaysLeft]
+      properties:
+        state: { type: string, enum: [none, valid, expiring, grace, expired] }
+        expiresAt: { type: [string, "null"], format: date-time }
+        used: { type: integer }
+        capacity: { type: integer }
+        graceDaysLeft: { type: integer }
+    APStatusSummary:
+      type: object
+      required: [total, online, alerting, offline, dormant]
+      properties:
+        total: { type: integer }
+        online: { type: integer }
+        alerting: { type: integer }
+        offline: { type: integer }
+        dormant: { type: integer }
+    AlarmSummary:
+      type: object
+      required: [critical, major, minor, warning]
+      properties:
+        critical: { type: integer }
+        major: { type: integer }
+        minor: { type: integer }
+        warning: { type: integer }
+    ProviderStats:
+      type: object
+      required: [tenantCount, license, apStatus, openAlarms]
+      properties:
+        tenantCount: { type: integer }
+        license: { $ref: "#/components/schemas/LicenseSummary" }
+        apStatus: { $ref: "#/components/schemas/APStatusSummary" }
+        openAlarms: { $ref: "#/components/schemas/AlarmSummary" }
+    Provider:
+      type: object
+      required: [id, code, name, status, isInternal, ownerEmail, contact, address, description, stats, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [active, locked] }
+        isInternal: { type: boolean }
+        ownerEmail: { type: string, format: email }
+        contact: { $ref: "#/components/schemas/Contact" }
+        address: { type: string }
+        description: { type: string }
+        stats: { $ref: "#/components/schemas/ProviderStats" }
+        lockedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CreateProviderRequest:
+      type: object
+      required: [name, code, ownerEmail]
+      properties:
+        name: { type: string }
+        code: { type: string, pattern: "^[A-Za-z0-9]{1,64}$" }
+        ownerEmail: { type: string, format: email }
+        contactName: { type: string }
+        contactEmail: { type: string }
+        contactPhone: { type: string }
+        address: { type: string }
+        description: { type: string }
+    UpdateProviderRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        contactName: { type: string }
+        contactEmail: { type: string }
+        contactPhone: { type: string }
+        address: { type: string }
+        description: { type: string }
+    PermissionPlan:
+      type: object
+      required: [code, name, description, sortOrder]
+      properties:
+        code: { type: string, enum: [fully_managed, co_managed, self_service] }
+        name: { type: string }
+        description: { type: string }
+        sortOrder: { type: integer }
+    TenantStats:
+      type: object
+      required: [siteCount, connectedClients, apStatus, openAlarms]
+      properties:
+        siteCount: { type: integer }
+        connectedClients: { type: integer }
+        apStatus: { $ref: "#/components/schemas/APStatusSummary" }
+        openAlarms: { $ref: "#/components/schemas/AlarmSummary" }
+    Tenant:
+      type: object
+      required: [id, providerId, code, name, status, planCode, ownerEmail, contact, description, stats, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        providerId: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [active, locked] }
+        planCode: { type: string, enum: [fully_managed, co_managed, self_service] }
+        ownerEmail: { type: string, format: email }
+        contact: { $ref: "#/components/schemas/Contact" }
+        description: { type: string }
+        stats: { $ref: "#/components/schemas/TenantStats" }
+        lockedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CreateTenantRequest:
+      type: object
+      required: [name, code, planCode, ownerEmail]
+      properties:
+        name: { type: string }
+        code: { type: string, pattern: "^[A-Za-z0-9]{1,64}$" }
+        planCode: { type: string, enum: [fully_managed, co_managed, self_service] }
+        ownerEmail: { type: string, format: email }
+        contactName: { type: string }
+        contactEmail: { type: string }
+        contactPhone: { type: string }
+        description: { type: string }
+    UpdateTenantRequest:
+      type: object
+      required: [name, planCode]
+      properties:
+        name: { type: string }
+        planCode: { type: string, enum: [fully_managed, co_managed, self_service] }
+        contactName: { type: string }
+        contactEmail: { type: string }
+        contactPhone: { type: string }
+        description: { type: string }
+    LockConfirmRequest:
+      type: object
+      required: [confirmName]
+      properties:
+        confirmName: { type: string }
+    DeleteConfirmRequest:
+      type: object
+      required: [password]
+      properties:
+        password: { type: string }

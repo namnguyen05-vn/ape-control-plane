@@ -4,12 +4,15 @@ import "ape-control-plane/internal/domain/apperror"
 
 // Built-in role names. Role names are compared exactly (case-sensitive, no trimming).
 const (
-	RoleSuperAdmin  = "super_admin"
-	RoleOwner       = "owner"
-	RoleTenantAdmin = "tenant_admin"
-	RoleOperator    = "operator"
-	RoleInstaller   = "installer"
-	RoleViewer      = "viewer"
+	RoleSuperAdmin       = "super_admin"
+	RoleNOCOperator      = "noc_operator"
+	RoleProviderAdmin    = "provider_admin"
+	RoleProviderHelpdesk = "provider_helpdesk"
+	RoleOwner            = "owner"
+	RoleTenantAdmin      = "tenant_admin"
+	RoleOperator         = "operator"
+	RoleInstaller        = "installer"
+	RoleViewer           = "viewer"
 )
 
 // RoleDefinition describes what a role grants.
@@ -41,14 +44,23 @@ func DefaultRolePolicy() RolePolicy {
 	operator := append(append([]Permission{}, installer...), PermDevicesCommand)
 	tenantAdmin := append(append([]Permission{}, operator...),
 		PermUsersRead, PermUsersManage, PermHierarchyWrite, PermProfilesWrite)
+	nocOperator := append(append([]Permission{}, read...),
+		PermProvidersRead, PermPlansRead, PermDevicesCommand)
+	providerHelpdesk := append(append([]Permission{}, read...),
+		PermTenantsRead, PermPlansRead, PermDevicesCommand)
+	providerAdmin := append(append([]Permission{}, tenantAdmin...),
+		PermTenantsRead, PermTenantsWrite, PermTenantsLock, PermTenantsDelete, PermPlansRead)
 
 	return NewRolePolicy(map[string]RoleDefinition{
-		RoleSuperAdmin:  {Permissions: []Permission{PermAll}, CrossTenant: true},
-		RoleOwner:       {Permissions: []Permission{PermAll}},
-		RoleTenantAdmin: {Permissions: tenantAdmin},
-		RoleOperator:    {Permissions: operator},
-		RoleInstaller:   {Permissions: installer},
-		RoleViewer:      {Permissions: read},
+		RoleSuperAdmin:       {Permissions: []Permission{PermAll}, CrossTenant: true},
+		RoleNOCOperator:      {Permissions: nocOperator},
+		RoleProviderAdmin:    {Permissions: providerAdmin},
+		RoleProviderHelpdesk: {Permissions: providerHelpdesk},
+		RoleOwner:            {Permissions: []Permission{PermAll}},
+		RoleTenantAdmin:      {Permissions: tenantAdmin},
+		RoleOperator:         {Permissions: operator},
+		RoleInstaller:        {Permissions: installer},
+		RoleViewer:           {Permissions: read},
 	}, []string{RoleViewer})
 }
 
@@ -103,6 +115,7 @@ func (p RolePolicy) PrincipalFor(s Session) Principal {
 	return Principal{
 		UserID:      s.UserID,
 		Username:    s.Username,
+		ProviderID:  s.ProviderID,
 		TenantID:    s.TenantID,
 		ActiveRole:  s.ActiveRole,
 		Roles:       append([]string(nil), s.Roles...),

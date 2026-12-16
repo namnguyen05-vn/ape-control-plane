@@ -12,10 +12,13 @@ import (
 	"log/slog"
 
 	"ape-control-plane/internal/application/port"
+	"ape-control-plane/internal/application/provider"
+	"ape-control-plane/internal/application/tenant"
 	"ape-control-plane/internal/application/user"
 	"ape-control-plane/internal/domain/identity"
 	cacheredis "ape-control-plane/internal/infrastructure/cache/redis"
 	"ape-control-plane/internal/infrastructure/config"
+	"ape-control-plane/internal/infrastructure/notification"
 	"ape-control-plane/internal/infrastructure/openwifi"
 	"ape-control-plane/internal/infrastructure/persistence/postgres"
 	"ape-control-plane/internal/infrastructure/security"
@@ -27,21 +30,30 @@ import (
 
 // Repositories groups the persistence adapters.
 type Repositories struct {
-	Users port.UserRepository
+	Users     port.UserRepository
+	Providers port.ProviderRepository
+	Tenants   port.TenantRepository
 }
 
 // Services groups the application use cases.
 type Services struct {
-	User *user.Service
+	User     *user.Service
+	Provider *provider.Service
+	Tenant   *tenant.Service
 }
 
 // Container holds the wired object graph of a process and its resources.
 type Container struct {
-	Config   config.Config
-	Log      *slog.Logger
-	Repos    Repositories
-	Services Services
-	Tokens   *security.JWTService
+	Config            config.Config
+	Log               *slog.Logger
+	Tx                port.Transactor
+	Repos             Repositories
+	DependencyChecker *postgres.DependencyChecker
+	MetricsReader     *postgres.MetricsReader
+	UserProvisioner   *postgres.UserProvisioner
+	Mailer            port.InvitationMailer
+	Services          Services
+	Tokens            *security.JWTService
 
 	// OpenWiFi core APIs.
 	Gateway   port.DeviceGateway
@@ -106,11 +118,37 @@ func (c *Container) wire() {
 		Timeout:         ow.RequestTimeout,
 	})
 	c.Gateway, c.Firmwares = client, client
+	c.Tx = postgres.NewTransactor(c.db)
+	c.DependencyChecker = postgres.NewDependencyChecker(c.db)
+	c.MetricsReader = postgres.NewMetricsReader(c.db)
+	c.UserProvisioner = postgres.NewUserProvisioner(c.db)
+	c.Mailer = notification.NewNoopMailer(c.Log)
 	c.Repos = Repositories{
-		Users: postgres.NewUserRepository(c.db),
+		Users:     postgres.NewUserRepository(c.db),
+		Providers: postgres.NewProviderRepository(c.db),
+		Tenants:   postgres.NewTenantRepository(c.db),
 	}
 	c.Services = Services{
 		User: user.NewService(c.Repos.Users),
+		Provider: provider.NewService(
+			c.Tx,
+			c.Repos.Providers,
+			c.MetricsReader,
+			c.DependencyChecker,
+			c.UserProvisioner,
+			c.UserProvisioner,
+			c.Mailer,
+		),
+		Tenant: tenant.NewService(
+			c.Tx,
+			c.Repos.Providers,
+			c.Repos.Tenants,
+			c.MetricsReader,
+			c.DependencyChecker,
+			c.UserProvisioner,
+			c.UserProvisioner,
+			c.Mailer,
+		),
 	}
 }
 

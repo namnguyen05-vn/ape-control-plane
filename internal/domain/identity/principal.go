@@ -7,6 +7,7 @@ type Session struct {
 	TokenID    string
 	UserID     string
 	Username   string
+	ProviderID string
 	TenantID   string
 	Roles      []string
 	ActiveRole string
@@ -17,6 +18,7 @@ type Session struct {
 type Principal struct {
 	UserID      string
 	Username    string
+	ProviderID  string
 	TenantID    string
 	ActiveRole  string
 	Roles       []string
@@ -61,6 +63,30 @@ func (p Principal) ResolveTenant(requested string) (string, error) {
 		requested = p.TenantID
 	}
 	if err := p.RequireTenant(requested); err != nil {
+		return "", err
+	}
+	return requested, nil
+}
+
+// CanAccessProvider reports whether the principal may act on the exact providerID.
+func (p Principal) CanAccessProvider(providerID string) bool {
+	return p.CrossTenant || (providerID != "" && p.ProviderID == providerID)
+}
+
+// RequireProvider returns ErrProviderAccessDenied unless the principal may act on providerID.
+func (p Principal) RequireProvider(providerID string) error {
+	if !p.CanAccessProvider(providerID) {
+		return ErrProviderAccessDenied
+	}
+	return nil
+}
+
+// ResolveProvider defaults an empty provider to the principal's own and checks access.
+func (p Principal) ResolveProvider(requested string) (string, error) {
+	if requested == "" {
+		requested = p.ProviderID
+	}
+	if err := p.RequireProvider(requested); err != nil {
 		return "", err
 	}
 	return requested, nil
