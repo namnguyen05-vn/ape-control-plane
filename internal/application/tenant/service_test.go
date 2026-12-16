@@ -621,3 +621,76 @@ func TestUpdateLockUnlockAndResend(t *testing.T) {
 		t.Fatalf("missing invitation got %v, want ErrInvitationNotFound", err)
 	}
 }
+
+func TestTenantScopedOwnerDeniedProviderLevelTenantActions(t *testing.T) {
+	provRepo := &fakeProviderRepo{
+		items: map[string]domainprovider.Provider{
+			"prov-1": {ID: "prov-1", Status: domainprovider.StatusActive},
+		},
+	}
+	tenRepo := newFakeTenantRepo()
+	tenRepo.tenants["t-1"] = domaintenant.Tenant{
+		ID:         "t-1",
+		ProviderID: "prov-1",
+		Code:       "SAOMAI01",
+		Name:       "Sao Mai",
+		Status:     domaintenant.StatusActive,
+		PlanCode:   domaintenant.PlanSelfService,
+		OwnerEmail: "owner@saomai.vn",
+	}
+	svc := newTestService(provRepo, tenRepo, &fakeMetricsReader{}, &fakeProvisioner{}, &fakeMailer{})
+
+	policy := identity.DefaultRolePolicy()
+	tenantOwner := policy.PrincipalFor(identity.Session{
+		UserID:     "tenant-owner-1",
+		ProviderID: "prov-1",
+		TenantID:   "t-1",
+		Roles:      []string{identity.RoleOwner},
+	})
+	providerOwner := policy.PrincipalFor(identity.Session{
+		UserID:     "prov-owner-1",
+		ProviderID: "prov-1",
+		TenantID:   "",
+		Roles:      []string{identity.RoleOwner},
+	})
+
+	if _, err := svc.ListPlans(context.Background(), tenantOwner); !errors.Is(err, identity.ErrPermissionDenied) {
+		t.Fatalf("tenantOwner ListPlans got %v, want ErrPermissionDenied", err)
+	}
+	if _, err := svc.List(context.Background(), tenantOwner, "prov-1", domaintenant.ListFilter{}, port.PageRequest{}); !errors.Is(err, identity.ErrProviderAccessDenied) {
+		t.Fatalf("tenantOwner List got %v, want ErrProviderAccessDenied", err)
+	}
+	if _, err := svc.Get(context.Background(), tenantOwner, "prov-1", "t-1"); !errors.Is(err, identity.ErrProviderAccessDenied) {
+		t.Fatalf("tenantOwner Get got %v, want ErrProviderAccessDenied", err)
+	}
+	if _, err := svc.Create(context.Background(), tenantOwner, "prov-1", domaintenant.CreateInput{
+		Name: "Other", Code: "OTHER01", PlanCode: domaintenant.PlanSelfService, OwnerEmail: "other@example.com",
+	}); !errors.Is(err, identity.ErrProviderAccessDenied) {
+		t.Fatalf("tenantOwner Create got %v, want ErrProviderAccessDenied", err)
+	}
+	if _, err := svc.Update(context.Background(), tenantOwner, "prov-1", "t-1", domaintenant.UpdateInput{
+		Name: "Hijack", PlanCode: domaintenant.PlanCoManaged,
+	}); !errors.Is(err, identity.ErrProviderAccessDenied) {
+		t.Fatalf("tenantOwner Update got %v, want ErrProviderAccessDenied", err)
+	}
+	if _, err := svc.Lock(context.Background(), tenantOwner, "prov-1", "t-1", "Sao Mai"); !errors.Is(err, identity.ErrProviderAccessDenied) {
+		t.Fatalf("tenantOwner Lock got %v, want ErrProviderAccessDenied", err)
+	}
+	if _, err := svc.Unlock(context.Background(), tenantOwner, "prov-1", "t-1"); !errors.Is(err, identity.ErrProviderAccessDenied) {
+		t.Fatalf("tenantOwner Unlock got %v, want ErrProviderAccessDenied", err)
+	}
+	if err := svc.ResendOwnerInvitation(context.Background(), tenantOwner, "prov-1", "t-1"); !errors.Is(err, identity.ErrProviderAccessDenied) {
+		t.Fatalf("tenantOwner ResendOwnerInvitation got %v, want ErrProviderAccessDenied", err)
+	}
+
+	// Provider-level owner (TenantID == "") retains full access within own provider only.
+	if plans, err := svc.ListPlans(context.Background(), providerOwner); err != nil || len(plans) != 3 {
+		t.Fatalf("providerOwner ListPlans got plans=%d err=%v", len(plans), err)
+	}
+	if page, err := svc.List(context.Background(), providerOwner, "prov-1", domaintenant.ListFilter{}, port.PageRequest{}); err != nil || len(page.Items) != 1 {
+		t.Fatalf("providerOwner List(prov-1) got len=%d err=%v", len(page.Items), err)
+	}
+	if _, err := svc.List(context.Background(), providerOwner, "prov-2", domaintenant.ListFilter{}, port.PageRequest{}); !errors.Is(err, identity.ErrProviderAccessDenied) {
+		t.Fatalf("providerOwner List(prov-2) got %v, want ErrProviderAccessDenied", err)
+	}
+}

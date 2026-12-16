@@ -68,9 +68,16 @@ func (p Principal) ResolveTenant(requested string) (string, error) {
 	return requested, nil
 }
 
+// IsTenantScoped reports whether the principal is bound to a single tenant
+// and therefore barred from provider- and system-level operations.
+func (p Principal) IsTenantScoped() bool {
+	return !p.CrossTenant && p.TenantID != ""
+}
+
 // CanAccessProvider reports whether the principal may act on the exact providerID.
+// Tenant-scoped principals cannot perform provider-level actions.
 func (p Principal) CanAccessProvider(providerID string) bool {
-	return p.CrossTenant || (providerID != "" && p.ProviderID == providerID)
+	return p.CrossTenant || (!p.IsTenantScoped() && providerID != "" && p.ProviderID == providerID)
 }
 
 // RequireProvider returns ErrProviderAccessDenied unless the principal may act on providerID.

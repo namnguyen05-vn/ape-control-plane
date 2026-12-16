@@ -59,6 +59,9 @@ func (s *Service) nowUTC() time.Time {
 
 // ListPlans returns all built-in tenant permission plans.
 func (s *Service) ListPlans(ctx context.Context, p identity.Principal) ([]domaintenant.PermissionPlan, error) {
+	if p.IsTenantScoped() {
+		return nil, identity.ErrPermissionDenied
+	}
 	if err := p.Require(identity.PermPlansRead); err != nil {
 		return nil, err
 	}
