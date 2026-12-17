@@ -74,6 +74,20 @@ func (p Principal) IsTenantScoped() bool {
 	return !p.CrossTenant && p.TenantID != ""
 }
 
+// IsSystemScoped reports whether the principal operates at the platform/system level
+// (either CrossTenant or an unscoped system role with neither ProviderID nor TenantID).
+func (p Principal) IsSystemScoped() bool {
+	return p.CrossTenant || (p.ProviderID == "" && p.TenantID == "")
+}
+
+// RequireSystem returns ErrPermissionDenied unless the principal operates at system scope.
+func (p Principal) RequireSystem() error {
+	if !p.IsSystemScoped() {
+		return ErrPermissionDenied
+	}
+	return nil
+}
+
 // CanAccessProvider reports whether the principal may act on the exact providerID.
 // Tenant-scoped principals cannot perform provider-level actions.
 func (p Principal) CanAccessProvider(providerID string) bool {
