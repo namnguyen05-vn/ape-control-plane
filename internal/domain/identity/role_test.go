@@ -117,3 +117,32 @@ func TestProviderRolePermissions(t *testing.T) {
 		t.Errorf("noc_operator must have read-only provider permissions: %+v", noc.Permissions)
 	}
 }
+
+func TestPrincipalSystemScope(t *testing.T) {
+	p := DefaultRolePolicy()
+
+	superAdmin := p.PrincipalFor(Session{UserID: "u1", Roles: []string{RoleSuperAdmin}})
+	if !superAdmin.IsSystemScoped() || superAdmin.RequireSystem() != nil {
+		t.Fatal("super_admin must be system-scoped")
+	}
+
+	noc := p.PrincipalFor(Session{UserID: "u2", Roles: []string{RoleNOCOperator}})
+	if !noc.IsSystemScoped() || noc.RequireSystem() != nil {
+		t.Fatal("noc_operator without provider/tenant must be system-scoped")
+	}
+
+	provAdmin := p.PrincipalFor(Session{UserID: "u3", ProviderID: "p1", Roles: []string{RoleProviderAdmin}})
+	if provAdmin.IsSystemScoped() || provAdmin.RequireSystem() != ErrPermissionDenied {
+		t.Fatal("provider_admin must not be system-scoped")
+	}
+
+	provOwner := p.PrincipalFor(Session{UserID: "u4", ProviderID: "p1", Roles: []string{RoleOwner}})
+	if provOwner.IsSystemScoped() || provOwner.RequireSystem() != ErrPermissionDenied {
+		t.Fatal("provider-scoped owner must not be system-scoped despite PermAll")
+	}
+
+	tenantOwner := p.PrincipalFor(Session{UserID: "u5", ProviderID: "p1", TenantID: "t1", Roles: []string{RoleOwner}})
+	if tenantOwner.IsSystemScoped() || tenantOwner.RequireSystem() != ErrPermissionDenied {
+		t.Fatal("tenant-scoped owner must not be system-scoped despite PermAll")
+	}
+}

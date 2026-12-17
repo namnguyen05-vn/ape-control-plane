@@ -57,6 +57,7 @@ func (f *fakeProviderRepo) GetByID(_ context.Context, id string) (domainprovider
 }
 
 func (f *fakeProviderRepo) Create(context.Context, domainprovider.Provider) error { return nil }
+func (f *fakeProviderRepo) SetOwnerUserID(context.Context, string, string) error  { return nil }
 func (f *fakeProviderRepo) Update(context.Context, domainprovider.Provider) error { return nil }
 func (f *fakeProviderRepo) UpdateStatus(context.Context, domainprovider.Provider) error {
 	return nil

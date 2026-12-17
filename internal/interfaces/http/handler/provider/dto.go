@@ -189,14 +189,14 @@ func parseListFilter(r *http.Request) (domainprovider.ListFilter, error) {
 		}
 	}
 	if raw := q.Get("createdFrom"); raw != "" {
-		t, err := parseQueryTime(raw, "createdFrom")
+		t, err := parseQueryTime(raw, "createdFrom", false)
 		if err != nil {
 			return domainprovider.ListFilter{}, err
 		}
 		filter.CreatedFrom = &t
 	}
 	if raw := q.Get("createdTo"); raw != "" {
-		t, err := parseQueryTime(raw, "createdTo")
+		t, err := parseQueryTime(raw, "createdTo", true)
 		if err != nil {
 			return domainprovider.ListFilter{}, err
 		}
@@ -205,12 +205,16 @@ func parseListFilter(r *http.Request) (domainprovider.ListFilter, error) {
 	return filter, nil
 }
 
-func parseQueryTime(raw, field string) (time.Time, error) {
+func parseQueryTime(raw, field string, endOfDay bool) (time.Time, error) {
 	if t, err := time.Parse(time.RFC3339, raw); err == nil {
 		return t.UTC(), nil
 	}
 	if t, err := time.Parse("2006-01-02", raw); err == nil {
-		return t.UTC(), nil
+		t = t.UTC()
+		if endOfDay {
+			return t.Add(24*time.Hour - time.Nanosecond), nil
+		}
+		return t, nil
 	}
 	return time.Time{}, apperror.Invalid(field, field+" must be an RFC3339 timestamp or YYYY-MM-DD date")
 }

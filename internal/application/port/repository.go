@@ -17,6 +17,7 @@ type ProviderRepository interface {
 	List(ctx context.Context, filter provider.ListFilter, page PageRequest) (Page[provider.Provider], error)
 	GetByID(ctx context.Context, id string) (provider.Provider, error)
 	Create(ctx context.Context, p provider.Provider) error
+	SetOwnerUserID(ctx context.Context, providerID, ownerUserID string) error
 	Update(ctx context.Context, p provider.Provider) error
 	UpdateStatus(ctx context.Context, p provider.Provider) error
 	SoftDelete(ctx context.Context, id, deletedBy string, deletedAt time.Time) error
