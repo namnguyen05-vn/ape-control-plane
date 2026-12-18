@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -136,4 +137,76 @@ func TestTenantCreateWaitsForProviderChange(t *testing.T) {
 			f.check("SELECT NOT EXISTS(SELECT FROM tenants WHERE provider_id=$1)", f.parent)
 		})
 	}
+}
+
+func TestTenantReadsIncludeProviderLock(t *testing.T) {
+	f := newOrgFixture(t)
+	active := f.addTenant(f.parent, "LIVE", "active")
+	locked := f.addTenant(f.parent, "LOCKED", "locked")
+	f.exec("UPDATE tenants SET locked_at='2026-01-01T00:00:00Z' WHERE id=$1", locked)
+	f.exec("UPDATE providers SET status='locked', locked_at='2026-02-01T00:00:00Z' WHERE id=$1", f.parent)
+	base := "/api/v1/providers/" + f.parent + "/tenants"
+
+	get := func(path string, out any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+f.token)
+		rec := httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: got %d: %s", path, rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+			t.Fatalf("decode GET %s: %v", path, err)
+		}
+	}
+	type tenantState struct {
+		ID       string
+		Status   string
+		LockedAt *time.Time
+	}
+	checkStatus := func(id, want, lockDate string) {
+		t.Helper()
+		var state tenantState
+		get(base+"/"+id, &state)
+		if state.Status != want {
+			t.Fatalf("got status %q, want %q for tenant %s", state.Status, want, id)
+		}
+		if (lockDate == "" && state.LockedAt != nil) ||
+			(lockDate != "" && (state.LockedAt == nil || state.LockedAt.UTC().Format(time.DateOnly) != lockDate)) {
+			t.Fatalf("tenant %s: got lockedAt %v, want date %q", id, state.LockedAt, lockDate)
+		}
+	}
+	checkList := func(status string, ids ...string) {
+		t.Helper()
+		var page struct {
+			Items []tenantState
+			Page  struct{ Total int }
+		}
+		get(base+"?status="+status+"&sortBy=status", &page)
+		if len(page.Items) != len(ids) || page.Page.Total != len(ids) {
+			t.Fatalf("filter %s: got %d items, total %d, want %d", status, len(page.Items), page.Page.Total, len(ids))
+		}
+		found := make(map[string]bool, len(page.Items))
+		for _, item := range page.Items {
+			if item.Status != status {
+				t.Fatalf("filter %s returned tenant %s in status %s", status, item.ID, item.Status)
+			}
+			found[item.ID] = true
+		}
+		for _, id := range ids {
+			if !found[id] {
+				t.Fatalf("filter %s is missing tenant %s", status, id)
+			}
+		}
+	}
+	checkStatus(active, "locked", "2026-02-01")
+	checkStatus(locked, "locked", "2026-01-01")
+	checkList("active")
+	checkList("locked", active, locked)
+	f.exec("UPDATE providers SET status='active', locked_at=NULL WHERE id=$1", f.parent)
+	checkStatus(active, "active", "")
+	checkStatus(locked, "locked", "2026-01-01")
+	checkList("active", active)
+	checkList("locked", locked)
 }

@@ -228,6 +228,7 @@ paths:
     get:
       tags: [Tenants]
       summary: List tenants in a provider
+      description: The response and status filter include locks inherited from the provider.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
@@ -296,6 +297,7 @@ paths:
     get:
       tags: [Tenants]
       summary: Get tenant details
+      description: A tenant is shown as locked if it or its provider is locked.
       responses:
         "200":
           description: Tenant details
