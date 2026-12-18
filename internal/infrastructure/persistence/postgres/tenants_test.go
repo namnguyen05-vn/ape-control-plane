@@ -84,7 +84,7 @@ func TestTenantRepositoryIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if err := Migrate(ctx, pool, migrations.FS, log); err != nil {

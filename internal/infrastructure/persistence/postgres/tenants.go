@@ -294,8 +294,24 @@ func (r *TenantRepository) UpdateStatus(ctx context.Context, t tenant.Tenant) er
 
 // SoftDelete marks a non-deleted tenant as deleted.
 func (r *TenantRepository) SoftDelete(ctx context.Context, providerID, tenantID, deletedBy string, deletedAt time.Time) error {
-	// TODO(member-3): UPDATE tenants SET deleted_at, deleted_by, updated_at WHERE id = $1 AND provider_id = $2 AND deleted_at IS NULL.
-	return apperror.New(apperror.CodeUnavailable, "tenant repository SoftDelete is not implemented yet")
+	if _, err := uuid.Parse(providerID); err != nil {
+		return tenant.ErrNotFound
+	}
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return tenant.ErrNotFound
+	}
+	q := querierFromContext(ctx, r.db)
+	tag, err := q.Exec(ctx, `
+		UPDATE tenants SET deleted_at = $4, deleted_by = $3, updated_at = $4
+		WHERE provider_id = $1 AND id = $2 AND NOT is_delete`,
+		providerID, tenantID, deletedBy, deletedAt)
+	if err != nil {
+		return fmt.Errorf("soft delete tenant: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return tenant.ErrNotFound
+	}
+	return nil
 }
 
 func scanTenant(row pgx.Row) (tenant.Tenant, error) {

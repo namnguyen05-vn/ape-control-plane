@@ -271,6 +271,7 @@ paths:
     post:
       tags: [Tenants]
       summary: Create tenant under provider with permission plan and first owner account
+      description: Requires an active provider. A locked provider returns 409 and a deleted provider returns 404.
       requestBody:
         required: true
         content:
@@ -307,6 +308,7 @@ paths:
     put:
       tags: [Tenants]
       summary: Update tenant
+      description: Requires an active provider. A locked provider returns 409 and a deleted provider returns 404.
       requestBody:
         required: true
         content:
@@ -322,9 +324,11 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
     delete:
       tags: [Tenants]
       summary: Soft-delete tenant (requires actor password and no linked sites or APs)
+      description: Requires an active provider. A locked provider returns 409 and a deleted provider returns 404.
       requestBody:
         required: true
         content:
@@ -345,6 +349,7 @@ paths:
     post:
       tags: [Tenants]
       summary: Lock tenant
+      description: Requires an active provider. A locked provider returns 409 and a deleted provider returns 404.
       requestBody:
         required: true
         content:
@@ -369,6 +374,7 @@ paths:
     post:
       tags: [Tenants]
       summary: Unlock tenant
+      description: Requires an active provider. A locked provider returns 409 and a deleted provider returns 404.
       responses:
         "200":
           description: Unlocked tenant

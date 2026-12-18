@@ -559,7 +559,10 @@ func TestUpdateLockUnlockAndResend(t *testing.T) {
 		},
 	}
 	mailer := &fakeMailer{calls: &tenRepo.calls}
-	svc := newTestService(&fakeProviderRepo{}, tenRepo, metrics, provisioner, mailer)
+	provRepo := &fakeProviderRepo{items: map[string]domainprovider.Provider{
+		"prov-1": {ID: "prov-1", Status: domainprovider.StatusActive},
+	}}
+	svc := newTestService(provRepo, tenRepo, metrics, provisioner, mailer)
 
 	admin := actorWithRole(identity.RoleProviderAdmin, "prov-1")
 	helpdesk := actorWithRole(identity.RoleProviderHelpdesk, "prov-1")
