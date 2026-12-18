@@ -137,7 +137,8 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
     delete:
       tags: [Providers]
-      summary: Soft-delete provider (requires actor password and no linked tenants or APs)
+      summary: Soft-delete provider with password confirmation
+      description: Any non-deleted tenant (active or locked) or linked AP blocks deletion with HTTP 409.
       requestBody:
         required: true
         content:
@@ -156,7 +157,7 @@ paths:
       - $ref: "#/components/parameters/ProviderId"
     post:
       tags: [Providers]
-      summary: Lock provider (Operator Internal cannot be locked)
+      summary: Lock provider and all non-deleted tenants (except Operator Internal)
       requestBody:
         required: true
         content:
@@ -179,7 +180,7 @@ paths:
       - $ref: "#/components/parameters/ProviderId"
     post:
       tags: [Providers]
-      summary: Unlock provider
+      summary: Unlock provider and all non-deleted tenants, including individually locked tenants
       responses:
         "200":
           description: Unlocked provider

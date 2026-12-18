@@ -177,46 +177,73 @@ func (s *Service) Update(ctx context.Context, p identity.Principal, id string, i
 	return prov, nil
 }
 
-// Lock locks a non-internal provider after verifying exact name confirmation.
-func (s *Service) Lock(ctx context.Context, p identity.Principal, id, confirmName string) (domainprovider.Provider, error) {
+// Delete soft-deletes an empty provider. Locked tenants still count as dependencies.
+func (s *Service) Delete(ctx context.Context, p identity.Principal, id, password string) error {
 	if err := p.RequireSystem(); err != nil {
-		return domainprovider.Provider{}, err
+		return err
 	}
-	if err := p.Require(identity.PermProvidersLock); err != nil {
-		return domainprovider.Provider{}, err
+	if err := p.Require(identity.PermProvidersDelete); err != nil {
+		return err
 	}
-	prov, err := s.providers.GetByID(ctx, id)
-	if err != nil {
-		return domainprovider.Provider{}, err
+	if password == "" {
+		return domainprovider.ErrPasswordRequired
 	}
-	if err := prov.Lock(p.UserID, confirmName, s.nowUTC()); err != nil {
-		return domainprovider.Provider{}, err
+	if err := s.passwords.VerifyPassword(ctx, p.UserID, password); err != nil {
+		return err
 	}
-	if err := s.providers.UpdateStatus(ctx, prov); err != nil {
-		return domainprovider.Provider{}, err
-	}
-	if err := s.enrichOne(ctx, &prov); err != nil {
-		return domainprovider.Provider{}, err
-	}
-	return prov, nil
+	return s.tx.WithinTx(ctx, func(txCtx context.Context) error {
+		prov, err := s.providers.GetByIDForUpdate(txCtx, id)
+		if err != nil {
+			return err
+		}
+		if err := prov.MarkDeleted(p.UserID, s.nowUTC()); err != nil {
+			return err
+		}
+		deps, err := s.deps.CheckProviderDependencies(txCtx, id)
+		if err != nil {
+			return err
+		}
+		if deps.HasAny() {
+			return domainprovider.ErrHasDependencies
+		}
+		return s.providers.SoftDelete(txCtx, id, p.UserID, *prov.DeletedAt)
+	})
 }
 
-// Unlock restores a locked provider to active status.
+// Lock locks a provider and all of its non-deleted tenants.
+func (s *Service) Lock(ctx context.Context, p identity.Principal, id, confirmName string) (domainprovider.Provider, error) {
+	return s.changeStatus(ctx, p, id, func(prov *domainprovider.Provider) error {
+		return prov.Lock(p.UserID, confirmName, s.nowUTC())
+	})
+}
+
+// Unlock also reactivates tenants that were individually locked before the provider.
 func (s *Service) Unlock(ctx context.Context, p identity.Principal, id string) (domainprovider.Provider, error) {
+	return s.changeStatus(ctx, p, id, func(prov *domainprovider.Provider) error {
+		return prov.Unlock(s.nowUTC())
+	})
+}
+
+func (s *Service) changeStatus(ctx context.Context, p identity.Principal, id string, change func(*domainprovider.Provider) error) (domainprovider.Provider, error) {
 	if err := p.RequireSystem(); err != nil {
 		return domainprovider.Provider{}, err
 	}
 	if err := p.Require(identity.PermProvidersLock); err != nil {
 		return domainprovider.Provider{}, err
 	}
-	prov, err := s.providers.GetByID(ctx, id)
+	var prov domainprovider.Provider
+	err := s.tx.WithinTx(ctx, func(txCtx context.Context) error {
+		var err error
+		prov, err = s.providers.GetByIDForUpdate(txCtx, id)
+		if err != nil {
+			return err
+		}
+		if err := change(&prov); err != nil {
+			return err
+		}
+		return s.providers.UpdateStatus(txCtx, prov)
+	})
 	if err != nil {
-		return domainprovider.Provider{}, err
-	}
-	if err := prov.Unlock(s.nowUTC()); err != nil {
-		return domainprovider.Provider{}, err
-	}
-	if err := s.providers.UpdateStatus(ctx, prov); err != nil {
 		return domainprovider.Provider{}, err
 	}
 	if err := s.enrichOne(ctx, &prov); err != nil {
