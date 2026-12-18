@@ -108,19 +108,32 @@ func (r *ProviderRepository) List(ctx context.Context, filter provider.ListFilte
 
 // GetByID fetches a non-deleted provider by ID.
 func (r *ProviderRepository) GetByID(ctx context.Context, id string) (provider.Provider, error) {
+	return r.lookup(ctx, querierFromContext(ctx, r.db), id, false)
+}
+
+// GetByIDForUpdate serializes provider changes with tenant writes until commit.
+func (r *ProviderRepository) GetByIDForUpdate(ctx context.Context, id string) (provider.Provider, error) {
+	tx, ok := ctx.Value(txContextKey{}).(pgx.Tx)
+	if !ok {
+		return provider.Provider{}, fmt.Errorf("provider row lock requires a transaction")
+	}
+	return r.lookup(ctx, tx, id, true)
+}
+
+func (r *ProviderRepository) lookup(ctx context.Context, q querier, id string, forUpdate bool) (provider.Provider, error) {
 	if _, err := uuid.Parse(id); err != nil {
 		return provider.Provider{}, provider.ErrNotFound
 	}
 
-	q := querierFromContext(ctx, r.db)
-	row := q.QueryRow(ctx,
-		`SELECT id::text, code, name, status, is_internal, owner_email,
+	query := `SELECT id::text, code, name, status, is_internal, owner_email,
 		        owner_user_id::text, contact_name, contact_email, contact_phone,
 		        address, description, locked_at, locked_by::text, created_at, updated_at
 		 FROM providers
-		 WHERE id = $1 AND deleted_at IS NULL`,
-		id,
-	)
+		 WHERE id = $1 AND NOT is_delete`
+	if forUpdate {
+		query += " FOR UPDATE"
+	}
+	row := q.QueryRow(ctx, query, id)
 	p, err := scanProvider(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

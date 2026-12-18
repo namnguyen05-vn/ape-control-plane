@@ -12,8 +12,14 @@ import (
 // UserRepository persists users.
 type UserRepository interface{}
 
+// ProviderReader locks the parent before checking its state or writing children.
+type ProviderReader interface {
+	GetByIDForUpdate(ctx context.Context, id string) (provider.Provider, error)
+}
+
 // ProviderRepository persists providers.
 type ProviderRepository interface {
+	ProviderReader
 	List(ctx context.Context, filter provider.ListFilter, page PageRequest) (Page[provider.Provider], error)
 	GetByID(ctx context.Context, id string) (provider.Provider, error)
 	Create(ctx context.Context, p provider.Provider) error

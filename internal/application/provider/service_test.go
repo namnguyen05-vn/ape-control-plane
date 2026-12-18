@@ -61,6 +61,10 @@ func (f *fakeProviderRepo) GetByID(_ context.Context, id string) (domainprovider
 	return p, nil
 }
 
+func (f *fakeProviderRepo) GetByIDForUpdate(ctx context.Context, id string) (domainprovider.Provider, error) {
+	return f.GetByID(ctx, id)
+}
+
 func (f *fakeProviderRepo) Create(_ context.Context, p domainprovider.Provider) error {
 	f.createdOrder = append(f.createdOrder, "providers.Create")
 	if f.createErr != nil {
