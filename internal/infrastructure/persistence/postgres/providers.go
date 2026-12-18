@@ -235,32 +235,23 @@ func (r *ProviderRepository) Update(ctx context.Context, p provider.Provider) er
 	return nil
 }
 
-// UpdateStatus updates the provider and all live tenants in one SQL statement.
-// Count the provider row even if it has no tenants or they already match.
+// UpdateStatus persists the provider lock without changing tenant locks.
 func (r *ProviderRepository) UpdateStatus(ctx context.Context, p provider.Provider) error {
 	if _, err := uuid.Parse(p.ID); err != nil {
 		return provider.ErrNotFound
 	}
+
 	q := querierFromContext(ctx, r.db)
-	var changed bool
-	err := q.QueryRow(ctx, `
-		WITH parent AS (
-			UPDATE providers SET status = $2, locked_at = $3, locked_by = $4, updated_at = $5
-			WHERE id = $1 AND NOT is_internal AND NOT is_delete
-			RETURNING id, status, locked_at, locked_by, updated_at
-		), children AS (
-			UPDATE tenants t
-			SET status = p.status, locked_at = p.locked_at, locked_by = p.locked_by, updated_at = p.updated_at
-			FROM parent p
-			WHERE t.provider_id = p.id AND t.deleted_at IS NULL AND t.status <> p.status
-		)
-		SELECT EXISTS (SELECT FROM parent)`,
+	tag, err := q.Exec(ctx,
+		`UPDATE providers
+		 SET status = $2, locked_at = $3, locked_by = $4, updated_at = $5
+		 WHERE id = $1 AND NOT is_internal AND NOT is_delete`,
 		p.ID, string(p.Status), p.LockedAt, nullableUUID(p.LockedBy), p.UpdatedAt,
-	).Scan(&changed)
+	)
 	if err != nil {
-		return fmt.Errorf("update provider and tenant statuses: %w", err)
+		return fmt.Errorf("update provider status: %w", err)
 	}
-	if !changed {
+	if tag.RowsAffected() == 0 {
 		return provider.ErrNotFound
 	}
 	return nil

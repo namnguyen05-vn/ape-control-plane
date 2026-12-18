@@ -210,14 +210,14 @@ func (s *Service) Delete(ctx context.Context, p identity.Principal, id, password
 	})
 }
 
-// Lock locks a provider and all of its non-deleted tenants.
+// Lock blocks tenant operations through the provider lock.
 func (s *Service) Lock(ctx context.Context, p identity.Principal, id, confirmName string) (domainprovider.Provider, error) {
 	return s.changeStatus(ctx, p, id, func(prov *domainprovider.Provider) error {
 		return prov.Lock(p.UserID, confirmName, s.nowUTC())
 	})
 }
 
-// Unlock also reactivates tenants that were individually locked before the provider.
+// Unlock lifts the provider lock and preserves individual tenant locks.
 func (s *Service) Unlock(ctx context.Context, p identity.Principal, id string) (domainprovider.Provider, error) {
 	return s.changeStatus(ctx, p, id, func(prov *domainprovider.Provider) error {
 		return prov.Unlock(s.nowUTC())

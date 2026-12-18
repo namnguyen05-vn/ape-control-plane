@@ -157,7 +157,8 @@ paths:
       - $ref: "#/components/parameters/ProviderId"
     post:
       tags: [Providers]
-      summary: Lock provider and all non-deleted tenants (except Operator Internal)
+      summary: Lock provider (except Operator Internal)
+      description: Tenants inherit the provider lock. Individual tenant locks are preserved.
       requestBody:
         required: true
         content:
@@ -180,7 +181,8 @@ paths:
       - $ref: "#/components/parameters/ProviderId"
     post:
       tags: [Providers]
-      summary: Unlock provider and all non-deleted tenants, including individually locked tenants
+      summary: Unlock provider
+      description: Tenants that were individually locked remain locked.
       responses:
         "200":
           description: Unlocked provider

@@ -47,27 +47,33 @@ func TestProviderBearerScope(t *testing.T) {
 	}
 }
 
-func TestProviderCascadeAndDelete(t *testing.T) {
+func TestProviderLockPreservesTenantLocksAndBlocksDelete(t *testing.T) {
 	f := newOrgFixture(t)
 	a := f.parent
 	active := f.addTenant(a, "LIVE", "active")
 	locked := f.addTenant(a, "LOCKED", "locked")
+	tenantLocker := f.addProvider()
+	f.exec("UPDATE tenants SET locked_at='2026-01-01T00:00:00Z', locked_by=$2 WHERE id=$1", locked, tenantLocker)
+	checkTenantLocks := func() {
+		t.Helper()
+		f.check("SELECT status='active' AND locked_at IS NULL AND locked_by IS NULL FROM tenants WHERE id=$1", active)
+		f.check("SELECT status='locked' AND locked_at='2026-01-01T00:00:00Z' AND locked_by=$2 FROM tenants WHERE id=$1", locked, tenantLocker)
+	}
 	removed := f.addTenant(a, "REMOVED", "active")
 	other := f.addTenant(f.addProvider(), "OTHER", "active")
 	f.exec("UPDATE tenants SET deleted_at=now() WHERE id=$1", removed)
 
 	f.request("DELETE", a, deleteBody, 409)
 	f.request("POST", a+"/lock", `{"confirmName":"My Provider"}`, 200)
-	f.check("SELECT status='locked' AND locked_at IS NOT NULL AND locked_by=$2 FROM tenants WHERE id=$1", active, f.actor)
+	checkTenantLocks()
 	f.check("SELECT status='active' AND is_delete FROM tenants WHERE id=$1", removed)
 	f.check("SELECT status='active' FROM tenants WHERE id=$1", other)
 	f.request("DELETE", a, deleteBody, 409)
 	f.check("SELECT NOT is_delete AND status='locked' FROM providers WHERE id=$1", a)
 
 	f.request("POST", a+"/unlock", "", 200)
-	for _, id := range []string{active, locked} {
-		f.check("SELECT status='active' AND locked_at IS NULL AND locked_by IS NULL FROM tenants WHERE id=$1", id)
-	}
+	checkTenantLocks()
+	f.check("SELECT status='active' AND locked_at IS NULL AND locked_by IS NULL FROM providers WHERE id=$1", a)
 	f.exec("UPDATE tenants SET deleted_at=now() WHERE provider_id=$1 AND NOT is_delete", a)
 	f.request("DELETE", a, `{"password":"wrong"}`, 400)
 	f.request("DELETE", a, deleteBody, 204)
