@@ -96,7 +96,7 @@ func TestProviderRepositoryIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if err := Migrate(ctx, pool, migrations.FS, log); err != nil {
@@ -120,10 +120,17 @@ func TestProviderRepositoryIntegration(t *testing.T) {
 	}
 
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `UPDATE providers SET owner_user_id = NULL WHERE id = $1`, p.ID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM owner_invitations WHERE provider_id = $1`, p.ID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE provider_id = $1`, p.ID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM providers WHERE id = $1`, p.ID)
+		cleanupCtx := context.Background()
+		for _, stmt := range []string{
+			`UPDATE providers SET owner_user_id = NULL WHERE id = $1`,
+			`DELETE FROM owner_invitations WHERE provider_id = $1`,
+			`DELETE FROM users WHERE provider_id = $1`,
+			`DELETE FROM providers WHERE id = $1`,
+		} {
+			if _, err := pool.Exec(cleanupCtx, stmt, p.ID); err != nil {
+				t.Errorf("cleanup %s: %v", stmt, err)
+			}
+		}
 	})
 
 	err = tx.WithinTx(ctx, func(txCtx context.Context) error {
