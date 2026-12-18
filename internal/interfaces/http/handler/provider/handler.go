@@ -36,6 +36,7 @@ func New(uc UseCases) *Handler {
 	return &Handler{uc: uc}
 }
 
+// list handles GET /api/v1/providers.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	page, err := httpx.Page(r)
 	if err != nil {
@@ -55,6 +56,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	httpx.List(w, result, toProviderResponse)
 }
 
+// get handles GET /api/v1/providers/{providerId}.
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "providerId")
 	result, err := h.uc.Get(r.Context(), middleware.Principal(r), id)
@@ -65,6 +67,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, toProviderResponse(result))
 }
 
+// create handles POST /api/v1/providers.
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	var req createProviderRequest
 	if err := httpx.Decode(w, r, &req, false); err != nil {
@@ -79,6 +82,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusCreated, toProviderResponse(result))
 }
 
+// update handles PUT /api/v1/providers/{providerId}.
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "providerId")
 	var req updateProviderRequest
@@ -94,6 +98,22 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, toProviderResponse(result))
 }
 
+// delete handles DELETE /api/v1/providers/{providerId}.
+func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "providerId")
+	var req deleteProviderRequest
+	if err := httpx.Decode(w, r, &req, false); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	if err := h.uc.Delete(r.Context(), middleware.Principal(r), id, req.Password); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// lock handles POST /api/v1/providers/{providerId}/lock.
 func (h *Handler) lock(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "providerId")
 	var req lockProviderRequest
@@ -109,6 +129,7 @@ func (h *Handler) lock(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, toProviderResponse(result))
 }
 
+// unlock handles POST /api/v1/providers/{providerId}/unlock.
 func (h *Handler) unlock(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "providerId")
 	var req struct{}
@@ -124,6 +145,7 @@ func (h *Handler) unlock(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, toProviderResponse(result))
 }
 
+// resendInvitation handles POST /api/v1/providers/{providerId}/resend-invitation.
 func (h *Handler) resendInvitation(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "providerId")
 	if err := h.uc.ResendOwnerInvitation(r.Context(), middleware.Principal(r), id); err != nil {

@@ -108,19 +108,32 @@ func (r *ProviderRepository) List(ctx context.Context, filter provider.ListFilte
 
 // GetByID fetches a non-deleted provider by ID.
 func (r *ProviderRepository) GetByID(ctx context.Context, id string) (provider.Provider, error) {
+	return r.lookup(ctx, querierFromContext(ctx, r.db), id, false)
+}
+
+// GetByIDForUpdate serializes provider changes with tenant writes until commit.
+func (r *ProviderRepository) GetByIDForUpdate(ctx context.Context, id string) (provider.Provider, error) {
+	tx, ok := ctx.Value(txContextKey{}).(pgx.Tx)
+	if !ok {
+		return provider.Provider{}, fmt.Errorf("provider row lock requires a transaction")
+	}
+	return r.lookup(ctx, tx, id, true)
+}
+
+func (r *ProviderRepository) lookup(ctx context.Context, q querier, id string, forUpdate bool) (provider.Provider, error) {
 	if _, err := uuid.Parse(id); err != nil {
 		return provider.Provider{}, provider.ErrNotFound
 	}
 
-	q := querierFromContext(ctx, r.db)
-	row := q.QueryRow(ctx,
-		`SELECT id::text, code, name, status, is_internal, owner_email,
+	query := `SELECT id::text, code, name, status, is_internal, owner_email,
 		        owner_user_id::text, contact_name, contact_email, contact_phone,
 		        address, description, locked_at, locked_by::text, created_at, updated_at
 		 FROM providers
-		 WHERE id = $1 AND deleted_at IS NULL`,
-		id,
-	)
+		 WHERE id = $1 AND NOT is_delete`
+	if forUpdate {
+		query += " FOR UPDATE"
+	}
+	row := q.QueryRow(ctx, query, id)
 	p, err := scanProvider(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -222,7 +235,7 @@ func (r *ProviderRepository) Update(ctx context.Context, p provider.Provider) er
 	return nil
 }
 
-// UpdateStatus persists lock/unlock status transitions for a non-deleted provider.
+// UpdateStatus persists the provider lock without changing tenant locks.
 func (r *ProviderRepository) UpdateStatus(ctx context.Context, p provider.Provider) error {
 	if _, err := uuid.Parse(p.ID); err != nil {
 		return provider.ErrNotFound
@@ -232,12 +245,8 @@ func (r *ProviderRepository) UpdateStatus(ctx context.Context, p provider.Provid
 	tag, err := q.Exec(ctx,
 		`UPDATE providers
 		 SET status = $2, locked_at = $3, locked_by = $4, updated_at = $5
-		 WHERE id = $1 AND is_internal = FALSE AND deleted_at IS NULL`,
-		p.ID,
-		string(p.Status),
-		p.LockedAt,
-		nullableUUID(p.LockedBy),
-		p.UpdatedAt,
+		 WHERE id = $1 AND NOT is_internal AND NOT is_delete`,
+		p.ID, string(p.Status), p.LockedAt, nullableUUID(p.LockedBy), p.UpdatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("update provider status: %w", err)
@@ -248,10 +257,24 @@ func (r *ProviderRepository) UpdateStatus(ctx context.Context, p provider.Provid
 	return nil
 }
 
-// SoftDelete marks a non-internal, non-deleted provider as deleted.
+// SoftDelete runs with the parent row locked by the service.
 func (r *ProviderRepository) SoftDelete(ctx context.Context, id, deletedBy string, deletedAt time.Time) error {
-	// TODO(member-3): UPDATE providers SET deleted_at, deleted_by, updated_at WHERE id = $1 AND is_internal = FALSE AND deleted_at IS NULL.
-	return apperror.New(apperror.CodeUnavailable, "provider repository SoftDelete is not implemented yet")
+	if _, err := uuid.Parse(id); err != nil {
+		return provider.ErrNotFound
+	}
+	q := querierFromContext(ctx, r.db)
+	tag, err := q.Exec(ctx, `
+		UPDATE providers p SET deleted_at = $3, deleted_by = $2, updated_at = $3
+		WHERE p.id = $1 AND NOT p.is_internal AND NOT p.is_delete
+		  AND NOT EXISTS (SELECT FROM tenants WHERE provider_id = p.id AND deleted_at IS NULL)`,
+		id, deletedBy, deletedAt)
+	if err != nil {
+		return fmt.Errorf("soft delete provider: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return provider.ErrHasDependencies
+	}
+	return nil
 }
 
 func scanProvider(row pgx.Row) (provider.Provider, error) {
