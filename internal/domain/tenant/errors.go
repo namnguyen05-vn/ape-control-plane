@@ -8,7 +8,7 @@ import "ape-control-plane/internal/domain/apperror"
 var (
 	ErrNotFound            = apperror.New(apperror.CodeNotFound, "tenant not found")
 	ErrProviderNotFound    = apperror.New(apperror.CodeNotFound, "provider not found")
-	ErrProviderLocked      = apperror.New(apperror.CodeConflict, "cannot create tenant under a locked provider")
+	ErrProviderLocked      = apperror.New(apperror.CodeConflict, "provider is locked")
 	ErrCodeAlreadyExists   = apperror.Invalid("code", "tenant code already exists in this provider")
 	ErrAlreadyLocked       = apperror.New(apperror.CodeConflict, "tenant is already locked")
 	ErrNotLocked           = apperror.New(apperror.CodeConflict, "tenant is not locked")

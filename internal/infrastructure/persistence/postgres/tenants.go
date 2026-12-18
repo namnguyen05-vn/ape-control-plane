@@ -57,6 +57,14 @@ func (r *TenantRepository) ListPlans(ctx context.Context) ([]tenant.PermissionPl
 	return plans, nil
 }
 
+// Read the inherited lock without modifying the tenant's own status or lock metadata.
+const tenantEffectiveStatus = `CASE WHEN p.status = 'locked' THEN 'locked' ELSE t.status END`
+const tenantReadColumns = `t.id::text AS id, t.provider_id::text, t.code, t.name, ` + tenantEffectiveStatus + ` AS status,
+	t.plan_code, t.owner_email, t.owner_user_id::text, t.contact_name, t.contact_email, t.contact_phone, t.description,
+	CASE WHEN t.status = 'locked' THEN t.locked_at ELSE p.locked_at END,
+	(CASE WHEN t.status = 'locked' THEN t.locked_by ELSE p.locked_by END)::text, t.created_at, t.updated_at`
+const tenantReadFrom = ` FROM tenants t JOIN providers p ON p.id = t.provider_id WHERE `
+
 // ListByProvider returns a paginated, filtered page of non-deleted tenants for providerID.
 func (r *TenantRepository) ListByProvider(ctx context.Context, providerID string, filter tenant.ListFilter, page port.PageRequest) (port.Page[tenant.Tenant], error) {
 	if _, err := uuid.Parse(providerID); err != nil {
@@ -73,7 +81,7 @@ func (r *TenantRepository) ListByProvider(ctx context.Context, providerID string
 	whereSQL, args := buildTenantWhereClause(providerID, filter)
 
 	var countBuilder strings.Builder
-	countBuilder.WriteString("SELECT COUNT(*) FROM tenants WHERE ")
+	countBuilder.WriteString("SELECT COUNT(*)" + tenantReadFrom)
 	countBuilder.WriteString(whereSQL)
 
 	var total int
@@ -85,10 +93,7 @@ func (r *TenantRepository) ListByProvider(ctx context.Context, providerID string
 	offsetPlaceholder := "$" + strconv.Itoa(len(args)+2)
 
 	var listBuilder strings.Builder
-	listBuilder.WriteString("SELECT id::text, provider_id::text, code, name, status, plan_code, owner_email, ")
-	listBuilder.WriteString("owner_user_id::text, contact_name, contact_email, contact_phone, description, ")
-	listBuilder.WriteString("locked_at, locked_by::text, created_at, updated_at ")
-	listBuilder.WriteString("FROM tenants WHERE ")
+	listBuilder.WriteString("SELECT " + tenantReadColumns + tenantReadFrom)
 	listBuilder.WriteString(whereSQL)
 	listBuilder.WriteByte(' ')
 	listBuilder.WriteString(orderClause)
@@ -135,11 +140,7 @@ func (r *TenantRepository) GetByID(ctx context.Context, providerID, tenantID str
 
 	q := querierFromContext(ctx, r.db)
 	row := q.QueryRow(ctx,
-		`SELECT id::text, provider_id::text, code, name, status, plan_code, owner_email,
-		        owner_user_id::text, contact_name, contact_email, contact_phone, description,
-		        locked_at, locked_by::text, created_at, updated_at
-		 FROM tenants
-		 WHERE id = $1 AND provider_id = $2 AND deleted_at IS NULL`,
+		"SELECT "+tenantReadColumns+tenantReadFrom+"t.id = $1 AND t.provider_id = $2 AND t.deleted_at IS NULL",
 		tenantID, providerID,
 	)
 	t, err := scanTenant(row)
@@ -294,8 +295,24 @@ func (r *TenantRepository) UpdateStatus(ctx context.Context, t tenant.Tenant) er
 
 // SoftDelete marks a non-deleted tenant as deleted.
 func (r *TenantRepository) SoftDelete(ctx context.Context, providerID, tenantID, deletedBy string, deletedAt time.Time) error {
-	// TODO(member-3): UPDATE tenants SET deleted_at, deleted_by, updated_at WHERE id = $1 AND provider_id = $2 AND deleted_at IS NULL.
-	return apperror.New(apperror.CodeUnavailable, "tenant repository SoftDelete is not implemented yet")
+	if _, err := uuid.Parse(providerID); err != nil {
+		return tenant.ErrNotFound
+	}
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return tenant.ErrNotFound
+	}
+	q := querierFromContext(ctx, r.db)
+	tag, err := q.Exec(ctx, `
+		UPDATE tenants SET deleted_at = $4, deleted_by = $3, updated_at = $4
+		WHERE provider_id = $1 AND id = $2 AND NOT is_delete`,
+		providerID, tenantID, deletedBy, deletedAt)
+	if err != nil {
+		return fmt.Errorf("soft delete tenant: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return tenant.ErrNotFound
+	}
+	return nil
 }
 
 func scanTenant(row pgx.Row) (tenant.Tenant, error) {
@@ -343,28 +360,28 @@ func buildTenantWhereClause(providerID string, filter tenant.ListFilter) (string
 	args := make([]any, 0, 6)
 
 	args = append(args, providerID)
-	clauses = append(clauses, "provider_id = $1", "deleted_at IS NULL")
+	clauses = append(clauses, "t.provider_id = $1", "t.deleted_at IS NULL")
 
 	if search := strings.TrimSpace(filter.Search); search != "" {
 		args = append(args, "%"+escapeLike(search)+"%")
 		p := "$" + strconv.Itoa(len(args))
-		clauses = append(clauses, "(name ILIKE "+p+" ESCAPE '\\' OR code ILIKE "+p+" ESCAPE '\\' OR owner_email ILIKE "+p+" ESCAPE '\\')")
+		clauses = append(clauses, "(t.name ILIKE "+p+" ESCAPE '\\' OR t.code ILIKE "+p+" ESCAPE '\\' OR t.owner_email ILIKE "+p+" ESCAPE '\\')")
 	}
 	if filter.Status != "" {
 		args = append(args, string(filter.Status))
-		clauses = append(clauses, "status = $"+strconv.Itoa(len(args)))
+		clauses = append(clauses, tenantEffectiveStatus+" = $"+strconv.Itoa(len(args)))
 	}
 	if filter.PlanCode != "" {
 		args = append(args, string(filter.PlanCode))
-		clauses = append(clauses, "plan_code = $"+strconv.Itoa(len(args)))
+		clauses = append(clauses, "t.plan_code = $"+strconv.Itoa(len(args)))
 	}
 	if filter.CreatedFrom != nil {
 		args = append(args, filter.CreatedFrom.UTC())
-		clauses = append(clauses, "created_at >= $"+strconv.Itoa(len(args)))
+		clauses = append(clauses, "t.created_at >= $"+strconv.Itoa(len(args)))
 	}
 	if filter.CreatedTo != nil {
 		args = append(args, filter.CreatedTo.UTC())
-		clauses = append(clauses, "created_at <= $"+strconv.Itoa(len(args)))
+		clauses = append(clauses, "t.created_at <= $"+strconv.Itoa(len(args)))
 	}
 
 	return strings.Join(clauses, " AND "), args

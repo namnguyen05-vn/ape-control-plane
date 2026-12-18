@@ -16,7 +16,7 @@ import (
 // Service orchestrates Tenant use cases across persistence, provisioning, and notification ports.
 type Service struct {
 	tx          port.Transactor
-	providers   port.ProviderRepository
+	providers   port.ProviderReader
 	tenants     port.TenantRepository
 	metrics     port.TenantMetricsReader
 	deps        port.TenantDependencyChecker
@@ -29,7 +29,7 @@ type Service struct {
 // NewService constructs a Tenant Service with all required ports.
 func NewService(
 	tx port.Transactor,
-	providers port.ProviderRepository,
+	providers port.ProviderReader,
 	tenants port.TenantRepository,
 	metrics port.TenantMetricsReader,
 	deps port.TenantDependencyChecker,
@@ -116,17 +116,6 @@ func (s *Service) Create(ctx context.Context, p identity.Principal, providerID s
 	if err := p.RequireProvider(providerID); err != nil {
 		return domaintenant.Tenant{}, err
 	}
-	prov, err := s.providers.GetByID(ctx, providerID)
-	if err != nil {
-		if errors.Is(err, domainprovider.ErrNotFound) {
-			return domaintenant.Tenant{}, domaintenant.ErrProviderNotFound
-		}
-		return domaintenant.Tenant{}, err
-	}
-	if prov.Status == domainprovider.StatusLocked {
-		return domaintenant.Tenant{}, domaintenant.ErrProviderLocked
-	}
-
 	now := s.nowUTC()
 	ten, err := domaintenant.NewTenant(providerID, in, now)
 	if err != nil {
@@ -134,7 +123,7 @@ func (s *Service) Create(ctx context.Context, p identity.Principal, providerID s
 	}
 
 	var provRes port.OwnerProvisionResult
-	err = s.tx.WithinTx(ctx, func(txCtx context.Context) error {
+	err = s.withActiveProvider(ctx, providerID, func(txCtx context.Context) error {
 		if err := s.tenants.Create(txCtx, ten); err != nil {
 			return err
 		}
@@ -175,70 +164,106 @@ func (s *Service) Create(ctx context.Context, p identity.Principal, providerID s
 	return ten, nil
 }
 
-// Update updates mutable tenant fields (name, planCode, contact, description).
+// Update changes tenant details without moving it to another provider.
 func (s *Service) Update(ctx context.Context, p identity.Principal, providerID, tenantID string, in domaintenant.UpdateInput) (domaintenant.Tenant, error) {
 	if err := p.Require(identity.PermTenantsWrite); err != nil {
 		return domaintenant.Tenant{}, err
 	}
-	if err := p.RequireProvider(providerID); err != nil {
-		return domaintenant.Tenant{}, err
-	}
-	ten, err := s.tenants.GetByID(ctx, providerID, tenantID)
-	if err != nil {
-		return domaintenant.Tenant{}, err
-	}
-	if err := ten.Update(in, s.nowUTC()); err != nil {
-		return domaintenant.Tenant{}, err
-	}
-	if err := s.tenants.Update(ctx, ten); err != nil {
-		return domaintenant.Tenant{}, err
-	}
-	if err := s.enrichOne(ctx, &ten); err != nil {
-		return domaintenant.Tenant{}, err
-	}
-	return ten, nil
+	return s.changeTenant(ctx, p, providerID, tenantID, func(ten *domaintenant.Tenant) error {
+		return ten.Update(in, s.nowUTC())
+	}, s.tenants.Update)
 }
 
-// Lock locks a tenant after verifying exact name confirmation.
+// Delete soft-deletes a tenant after checking its parent and linked resources.
+func (s *Service) Delete(ctx context.Context, p identity.Principal, providerID, tenantID, password string) error {
+	if err := p.Require(identity.PermTenantsDelete); err != nil {
+		return err
+	}
+	if err := p.RequireProvider(providerID); err != nil {
+		return err
+	}
+	if password == "" {
+		return domaintenant.ErrPasswordRequired
+	}
+	if err := s.passwords.VerifyPassword(ctx, p.UserID, password); err != nil {
+		return err
+	}
+	return s.withActiveProvider(ctx, providerID, func(txCtx context.Context) error {
+		ten, err := s.tenants.GetByID(txCtx, providerID, tenantID)
+		if err != nil {
+			return err
+		}
+		if err := ten.MarkDeleted(p.UserID, s.nowUTC()); err != nil {
+			return err
+		}
+		deps, err := s.deps.CheckTenantDependencies(txCtx, providerID, tenantID)
+		if err != nil {
+			return err
+		}
+		if deps.HasAny() {
+			return domaintenant.ErrHasDependencies
+		}
+		return s.tenants.SoftDelete(txCtx, providerID, tenantID, p.UserID, *ten.DeletedAt)
+	})
+}
+
+// Lock locks only the selected tenant after exact name confirmation.
 func (s *Service) Lock(ctx context.Context, p identity.Principal, providerID, tenantID, confirmName string) (domaintenant.Tenant, error) {
 	if err := p.Require(identity.PermTenantsLock); err != nil {
 		return domaintenant.Tenant{}, err
 	}
-	if err := p.RequireProvider(providerID); err != nil {
-		return domaintenant.Tenant{}, err
-	}
-	ten, err := s.tenants.GetByID(ctx, providerID, tenantID)
-	if err != nil {
-		return domaintenant.Tenant{}, err
-	}
-	if err := ten.Lock(p.UserID, confirmName, s.nowUTC()); err != nil {
-		return domaintenant.Tenant{}, err
-	}
-	if err := s.tenants.UpdateStatus(ctx, ten); err != nil {
-		return domaintenant.Tenant{}, err
-	}
-	if err := s.enrichOne(ctx, &ten); err != nil {
-		return domaintenant.Tenant{}, err
-	}
-	return ten, nil
+	return s.changeTenant(ctx, p, providerID, tenantID, func(ten *domaintenant.Tenant) error {
+		return ten.Lock(p.UserID, confirmName, s.nowUTC())
+	}, s.tenants.UpdateStatus)
 }
 
-// Unlock restores a locked tenant to active status.
+// Unlock restores a tenant only while its provider is active.
 func (s *Service) Unlock(ctx context.Context, p identity.Principal, providerID, tenantID string) (domaintenant.Tenant, error) {
 	if err := p.Require(identity.PermTenantsLock); err != nil {
 		return domaintenant.Tenant{}, err
 	}
+	return s.changeTenant(ctx, p, providerID, tenantID, func(ten *domaintenant.Tenant) error {
+		return ten.Unlock(s.nowUTC())
+	}, s.tenants.UpdateStatus)
+}
+
+// All writes take the parent lock first, including provider lock/unlock and deletion.
+func (s *Service) withActiveProvider(ctx context.Context, providerID string, fn func(context.Context) error) error {
+	return s.tx.WithinTx(ctx, func(txCtx context.Context) error {
+		prov, err := s.providers.GetByIDForUpdate(txCtx, providerID)
+		if errors.Is(err, domainprovider.ErrNotFound) {
+			return domaintenant.ErrProviderNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if prov.Status == domainprovider.StatusLocked {
+			return domaintenant.ErrProviderLocked
+		}
+		return fn(txCtx)
+	})
+}
+
+func (s *Service) changeTenant(ctx context.Context, p identity.Principal, providerID, tenantID string,
+	change func(*domaintenant.Tenant) error,
+	save func(context.Context, domaintenant.Tenant) error,
+) (domaintenant.Tenant, error) {
 	if err := p.RequireProvider(providerID); err != nil {
 		return domaintenant.Tenant{}, err
 	}
-	ten, err := s.tenants.GetByID(ctx, providerID, tenantID)
+	var ten domaintenant.Tenant
+	err := s.withActiveProvider(ctx, providerID, func(txCtx context.Context) error {
+		var err error
+		ten, err = s.tenants.GetByID(txCtx, providerID, tenantID)
+		if err != nil {
+			return err
+		}
+		if err := change(&ten); err != nil {
+			return err
+		}
+		return save(txCtx, ten)
+	})
 	if err != nil {
-		return domaintenant.Tenant{}, err
-	}
-	if err := ten.Unlock(s.nowUTC()); err != nil {
-		return domaintenant.Tenant{}, err
-	}
-	if err := s.tenants.UpdateStatus(ctx, ten); err != nil {
 		return domaintenant.Tenant{}, err
 	}
 	if err := s.enrichOne(ctx, &ten); err != nil {

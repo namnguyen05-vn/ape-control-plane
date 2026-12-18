@@ -231,6 +231,7 @@ paths:
     get:
       tags: [Tenants]
       summary: List tenants in a provider
+      description: The response and status filter include locks inherited from the provider.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
@@ -274,6 +275,7 @@ paths:
     post:
       tags: [Tenants]
       summary: Create tenant under provider with permission plan and first owner account
+      description: Requires an active provider. A locked provider returns 409 and a deleted provider returns 404.
       requestBody:
         required: true
         content:
@@ -298,6 +300,7 @@ paths:
     get:
       tags: [Tenants]
       summary: Get tenant details
+      description: A tenant is shown as locked if it or its provider is locked.
       responses:
         "200":
           description: Tenant details
@@ -310,6 +313,7 @@ paths:
     put:
       tags: [Tenants]
       summary: Update tenant
+      description: Requires an active provider. A locked provider returns 409 and a deleted provider returns 404.
       requestBody:
         required: true
         content:
@@ -325,9 +329,11 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
     delete:
       tags: [Tenants]
       summary: Soft-delete tenant (requires actor password and no linked sites or APs)
+      description: Requires an active provider. A locked provider returns 409 and a deleted provider returns 404.
       requestBody:
         required: true
         content:
@@ -348,6 +354,7 @@ paths:
     post:
       tags: [Tenants]
       summary: Lock tenant
+      description: Requires an active provider. A locked provider returns 409 and a deleted provider returns 404.
       requestBody:
         required: true
         content:
@@ -372,6 +379,7 @@ paths:
     post:
       tags: [Tenants]
       summary: Unlock tenant
+      description: Requires an active provider. A locked provider returns 409 and a deleted provider returns 404.
       responses:
         "200":
           description: Unlocked tenant

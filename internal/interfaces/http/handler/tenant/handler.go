@@ -37,6 +37,7 @@ func New(uc UseCases) *Handler {
 	return &Handler{uc: uc}
 }
 
+// listPlans handles GET /api/v1/permission-plans.
 func (h *Handler) listPlans(w http.ResponseWriter, r *http.Request) {
 	plans, err := h.uc.ListPlans(r.Context(), middleware.Principal(r))
 	if err != nil {
@@ -50,6 +51,7 @@ func (h *Handler) listPlans(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+// list handles GET /api/v1/providers/{providerId}/tenants.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	providerID := chi.URLParam(r, "providerId")
 	page, err := httpx.Page(r)
@@ -70,6 +72,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	httpx.List(w, result, toTenantResponse)
 }
 
+// get handles GET /api/v1/providers/{providerId}/tenants/{tenantId}.
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	providerID := chi.URLParam(r, "providerId")
 	tenantID := chi.URLParam(r, "tenantId")
@@ -81,6 +84,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, toTenantResponse(result))
 }
 
+// create handles POST /api/v1/providers/{providerId}/tenants.
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	providerID := chi.URLParam(r, "providerId")
 	var req createTenantRequest
@@ -96,6 +100,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusCreated, toTenantResponse(result))
 }
 
+// update handles PUT /api/v1/providers/{providerId}/tenants/{tenantId}.
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	providerID := chi.URLParam(r, "providerId")
 	tenantID := chi.URLParam(r, "tenantId")
@@ -112,6 +117,23 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, toTenantResponse(result))
 }
 
+// delete handles DELETE /api/v1/providers/{providerId}/tenants/{tenantId}.
+func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
+	providerID := chi.URLParam(r, "providerId")
+	tenantID := chi.URLParam(r, "tenantId")
+	var req deleteTenantRequest
+	if err := httpx.Decode(w, r, &req, false); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	if err := h.uc.Delete(r.Context(), middleware.Principal(r), providerID, tenantID, req.Password); err != nil {
+		httpx.Error(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// lock handles POST /api/v1/providers/{providerId}/tenants/{tenantId}/lock.
 func (h *Handler) lock(w http.ResponseWriter, r *http.Request) {
 	providerID := chi.URLParam(r, "providerId")
 	tenantID := chi.URLParam(r, "tenantId")
@@ -128,6 +150,7 @@ func (h *Handler) lock(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, toTenantResponse(result))
 }
 
+// unlock handles POST /api/v1/providers/{providerId}/tenants/{tenantId}/unlock.
 func (h *Handler) unlock(w http.ResponseWriter, r *http.Request) {
 	providerID := chi.URLParam(r, "providerId")
 	tenantID := chi.URLParam(r, "tenantId")
@@ -144,6 +167,7 @@ func (h *Handler) unlock(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, toTenantResponse(result))
 }
 
+// resendInvitation handles POST /api/v1/providers/{providerId}/tenants/{tenantId}/resend-invitation.
 func (h *Handler) resendInvitation(w http.ResponseWriter, r *http.Request) {
 	providerID := chi.URLParam(r, "providerId")
 	tenantID := chi.URLParam(r, "tenantId")
